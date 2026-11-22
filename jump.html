@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>점프 게임</title>
+<style>
+  html,body{margin:0;height:100%;background:#1b2238;display:flex;align-items:center;justify-content:center;font-family:sans-serif;touch-action:manipulation}
+  canvas{background:#87ceeb;max-width:100%;max-height:100%;border-radius:8px}
+</style>
+</head>
+<body>
+<canvas id="c" width="800" height="400"></canvas>
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height, GROUND = 330;
+let best = +(localStorage.getItem('jumpBest') || 0);
+let p, obs, score, speed, frame, state; // state: ready | play | over
+
+function reset() {
+  p = {x: 100, y: GROUND - 40, w: 40, h: 40, vy: 0, onGround: true};
+  obs = []; score = 0; speed = 6; frame = 0; state = 'play';
+}
+state = 'ready';
+
+function jump() {
+  if (state !== 'play') { reset(); return; }
+  if (p.onGround) { p.vy = -15; p.onGround = false; }
+}
+addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
+});
+cv.addEventListener('pointerdown', jump);
+
+function update() {
+  if (state !== 'play') return;
+  frame++;
+  p.vy += 0.8; p.y += p.vy;
+  if (p.y >= GROUND - p.h) { p.y = GROUND - p.h; p.vy = 0; p.onGround = true; }
+
+  // 장애물 생성
+  const last = obs[obs.length - 1];
+  if (!last || W - last.x > 250 + Math.random() * 250) {
+    const h = 30 + Math.random() * 40;
+    obs.push({x: W, w: 25 + Math.random() * 20, h});
+  }
+  for (const o of obs) o.x -= speed;
+  obs = obs.filter(o => o.x + o.w > 0);
+
+  // 충돌 (살짝 여유)
+  for (const o of obs) {
+    if (p.x + 4 < o.x + o.w && p.x + p.w - 4 > o.x &&
+        p.y + 4 < GROUND && p.y + p.h - 2 > GROUND - o.h) {
+      state = 'over';
+      if (score > best) { best = score; localStorage.setItem('jumpBest', best); }
+    }
+  }
+  score = Math.floor(frame / 6);
+  speed = 6 + frame / 600;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  // 구름
+  ctx.fillStyle = '#fff';
+  for (let i = 0; i < 4; i++) {
+    const cx = ((i * 260 - frame * 0.5) % (W + 100) + W + 100) % (W + 100) - 50;
+    ctx.beginPath(); ctx.arc(cx, 60 + i * 20, 22, 0, 7); ctx.arc(cx + 25, 65 + i * 20, 18, 0, 7); ctx.fill();
+  }
+  // 땅
+  ctx.fillStyle = '#5a8f3c'; ctx.fillRect(0, GROUND, W, H - GROUND);
+  ctx.fillStyle = '#3f6b28'; ctx.fillRect(0, GROUND, W, 6);
+  // 장애물
+  ctx.fillStyle = '#7a4b2a';
+  for (const o of obs) ctx.fillRect(o.x, GROUND - o.h, o.w, o.h);
+  // 플레이어
+  ctx.fillStyle = '#ff5a5f'; ctx.fillRect(p.x, p.y, p.w, p.h);
+  ctx.fillStyle = '#fff'; ctx.fillRect(p.x + 24, p.y + 8, 9, 9);
+  ctx.fillStyle = '#000'; ctx.fillRect(p.x + 28, p.y + 11, 4, 4);
+  // 점수
+  ctx.fillStyle = '#1b2238'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('점수 ' + score + '   최고 ' + best, 16, 30);
+  if (state !== 'play') {
+    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+    ctx.font = 'bold 36px sans-serif';
+    ctx.fillText(state === 'over' ? '게임 오버' : '점프 게임', W / 2, 170);
+    ctx.font = '20px sans-serif';
+    ctx.fillText('스페이스 / ↑ / 터치로 ' + (state === 'over' ? '다시 시작' : '시작 & 점프'), W / 2, 215);
+  }
+}
+
+(function loop() { update(); draw(); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
