@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
+<title>라이츠 아웃 · 불 끄기 퍼즐</title>
+<style>
+:root{--bg:#1d1b2e;--off:#2f2c47;--on:#ffd166;--ink:#f4f1ff;}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+  background:var(--bg);color:var(--ink);font-family:"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;user-select:none;}
+h1{margin:0;font-size:24px;letter-spacing:.04em}
+p{margin:0;opacity:.7;font-size:14px;text-align:center;padding:0 16px}
+.stats{display:flex;gap:24px;font-size:16px}
+.stats b{font-size:22px;color:var(--on)}
+#board{display:grid;gap:8px;padding:12px;background:#15131f;border-radius:16px;width:min(92vw,420px);aspect-ratio:1}
+.cell{border:none;border-radius:12px;background:var(--off);cursor:pointer;transition:background .15s,transform .1s,box-shadow .15s}
+.cell:active{transform:scale(.92)}
+.cell.on{background:var(--on);box-shadow:0 0 18px 2px rgba(255,209,102,.55)}
+.row{display:flex;gap:10px}
+button.btn{font:inherit;padding:10px 18px;border:none;border-radius:999px;background:#4b4670;color:var(--ink);cursor:pointer}
+button.btn:hover{background:#5d578a}
+#win{height:24px;font-size:18px;color:var(--on);font-weight:700}
+</style>
+</head>
+<body>
+<h1>💡 라이츠 아웃</h1>
+<p>칸을 누르면 그 칸과 상하좌우가 반전돼요. 모든 불을 꺼보세요!</p>
+<div class="stats"><div>이동 <b id="moves">0</b></div><div>레벨 <b id="level">1</b></div></div>
+<div id="board"></div>
+<div id="win"></div>
+<div class="row">
+  <button class="btn" id="reset">다시 시작</button>
+  <button class="btn" id="new">새 퍼즐</button>
+</div>
+<script>
+const board=document.getElementById('board'),movesEl=document.getElementById('moves'),
+      levelEl=document.getElementById('level'),winEl=document.getElementById('win');
+let N=3, level=1, moves=0, grid=[], start=[], solved=false;
+
+function toggle(g,r,c){
+  for(const [dr,dc] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]){
+    const y=r+dr,x=c+dc;
+    if(y>=0&&y<N&&x>=0&&x<N) g[y*N+x]^=1;
+  }
+}
+function generate(){
+  N=Math.min(3+Math.floor((level-1)/2),6);           // 2레벨마다 판이 커짐
+  const presses=2+level+N;
+  do{
+    grid=new Array(N*N).fill(0);
+    for(let i=0;i<presses;i++) toggle(grid,Math.floor(Math.random()*N),Math.floor(Math.random()*N));
+  }while(grid.every(v=>!v));                          // 풀 수 있는 상태만 생성됨
+  start=grid.slice(); moves=0; solved=false; winEl.textContent=''; render(true);
+}
+function render(rebuild){
+  if(rebuild){
+    board.style.gridTemplateColumns=`repeat(${N},1fr)`; board.innerHTML='';
+    for(let i=0;i<N*N;i++){
+      const b=document.createElement('button'); b.className='cell';
+      b.setAttribute('aria-label',`${Math.floor(i/N)+1}행 ${i%N+1}열`);
+      b.onclick=()=>press(i); board.appendChild(b);
+    }
+  }
+  [...board.children].forEach((b,i)=>b.classList.toggle('on',!!grid[i]));
+  movesEl.textContent=moves; levelEl.textContent=level;
+}
+function press(i){
+  if(solved) return;
+  toggle(grid,Math.floor(i/N),i%N); moves++; render();
+  if(grid.every(v=>!v)){
+    solved=true; winEl.textContent=`🎉 클리어! (${moves}번 이동)`;
+    setTimeout(()=>{level++; generate();},1400);
+  }
+}
+document.getElementById('reset').onclick=()=>{grid=start.slice();moves=0;solved=false;winEl.textContent='';render();};
+document.getElementById('new').onclick=generate;
+generate();
+</script>
+</body>
+</html>
