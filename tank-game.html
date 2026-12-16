@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
+<title>탱크 포격전</title>
+<meta name="claude:search" content="Turn-based artillery tank duel, 1 vs 1 against the computer, similar to Worms or Scorched Earth. Drag to aim the angle and power, pick a shell (standard, heavy, cluster, laser) and fire parabolic shots at destructible mountains. Any hit, nearby blast, or fall after the ground is blown away destroys a tank; laser shells pierce mountains. Random tank colors, animated shells and explosions.">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#14121f;color:#f3f0ff;overflow:hidden;user-select:none;
+  font-family:"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif}
+#app{display:flex;flex-direction:column;height:100%}
+#hud{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:14px}
+#who{display:flex;gap:10px;align-items:center;white-space:nowrap}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+#status{flex:1;text-align:center;font-weight:700;font-size:15px;min-height:20px}
+.ic{width:36px;height:36px;border:none;border-radius:50%;background:#2b2742;color:#fff;font-size:16px;cursor:pointer}
+#stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+canvas{display:block;border-radius:10px;touch-action:none;cursor:crosshair;box-shadow:0 6px 30px rgba(0,0,0,.5)}
+#panel{padding:8px 12px 12px;display:flex;flex-direction:column;gap:8px;align-items:center}
+#shells{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.sh{border:2px solid transparent;background:#2b2742;color:#fff;border-radius:12px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;min-width:84px;line-height:1.3}
+.sh small{display:block;opacity:.65;font-size:11px}
+.sh.sel{border-color:#ffd166;background:#3b3560}
+.sh:disabled{opacity:.35;cursor:default}
+.row{display:flex;gap:14px;align-items:center}
+#readout{font-size:15px;min-width:150px;text-align:center;font-variant-numeric:tabular-nums}
+.big{font:inherit;font-weight:800;font-size:16px;border:none;border-radius:999px;padding:11px 26px;background:#ff6b4a;color:#fff;cursor:pointer}
+.big:disabled{opacity:.35;cursor:default}
+.big.alt{background:#4b4670}
+.ov{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,8,20,.78);padding:20px;z-index:5}
+.ov.on{display:flex}
+.card{background:#221e36;border-radius:20px;padding:26px 24px;max-width:380px;width:100%;text-align:center}
+.card h1{margin:0 0 6px;font-size:26px}
+.card p{margin:0 0 16px;opacity:.7;font-size:14px;line-height:1.5}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0;text-align:left;font-size:14px}
+.opt small{display:block;opacity:.55;font-size:12px}
+.seg{display:flex;gap:4px}
+.seg button{border:none;background:#34305a;color:#fff;padding:7px 12px;border-radius:8px;font:inherit;font-size:13px;cursor:pointer}
+.seg button.on{background:#ffd166;color:#2a2200;font-weight:700}
+#result h1{font-size:34px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="hud"><div id="who"></div><div id="status"></div><button class="ic" id="menuBtn" aria-label="메뉴">☰</button></div>
+  <div id="stage"><canvas id="cv"></canvas></div>
+  <div id="panel">
+    <div id="shells"></div>
+    <div class="row"><div id="readout"></div><button class="big" id="fire">발사 🔥</button></div>
+  </div>
+</div>
+
+<div class="ov on" id="menu"><div class="card">
+  <h1>💥 탱크 포격전</h1>
+  <p>산을 부수고, 적 탱크를 맞혀라!<br>직격·폭발 범위·추락 중 어느 것이든 한 방에 파괴됩니다.</p>
+  <div class="opt"><div>내 탄 선택<small>끄면 기본탄만 사용</small></div><div class="seg" data-k="pChoose"><button data-v="1" class="on">켜짐</button><button data-v="0">꺼짐</button></div></div>
+  <div class="opt"><div>CPU 탄 선택<small>끄면 CPU는 기본탄만 사용</small></div><div class="seg" data-k="cChoose"><button data-v="1" class="on">켜짐</button><button data-v="0">꺼짐</button></div></div>
+  <div class="opt"><div>CPU 난이도</div><div class="seg" data-k="diff"><button data-v="easy">쉬움</button><button data-v="normal" class="on">보통</button><button data-v="hard">어려움</button></div></div>
+  <button class="big" id="start" style="margin-top:12px">게임 시작</button>
+</div></div>
+
+<div class="ov" id="result"><div class="card">
+  <h1 id="resT"></h1><p id="resP"></p>
+  <div class="row" style="justify-content:center"><button class="big" id="again">다시 하기</button><button class="big alt" id="toMenu">설정</button></div>
+</div></div>
+
+<script>
+const W=960,H=540,GRAV=520,FALL_DEATH=38,$=id=>document.getElementById(id);
+const rnd=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const SHELLS={
+  basic:{name:'기본탄',R:42,r:5,ammo:Infinity,desc:'균형형'},
+  heavy:{name:'대형탄',R:88,r:9,ammo:3,desc:'거대 폭발'},
+  cluster:{name:'클러스터',R:0,r:6,ammo:3,desc:'공중 분열'},
+  laser:{name:'레이저',R:0,r:3,ammo:2,desc:'산 관통'}
+};
+const ORDER=['basic','heavy','cluster','laser'];
+const BOMB={r:3.5,R:30};
+const cfg={pChoose:1,cChoose:1,diff:'normal'};
+const cv=$('cv'),ctx=cv.getContext('2d');
+let k=1,terr,tctx,mask,bgc,tanks=[],shells=[],parts=[],exps=[],beams=[],texts=[],clouds=[];
+let phase='menu',turn=0,settle=0,shake=0,time=0,drag=false,gameId=0;
+
+/* ---------- 화면 크기 ---------- */
+function fit(){
+  const st=$('stage'),s=Math.min(st.clientWidth/W,st.clientHeight/H);
+  const cw=Math.max(100,Math.floor(W*s)),ch=Math.max(60,Math.floor(H*s)),dpr=window.devicePixelRatio||1;
+  cv.style.width=cw+'px';cv.style.height=ch+'px';cv.width=Math.floor(cw*dpr);cv.height=Math.floor(ch*dpr);k=cv.width/W;
+}
+addEventListener('resize',fit);
+
+/* ---------- 지형 ---------- */
+function solid(x,y){x|=0;y|=0;return x>=0&&x<W&&y>=0&&y<H&&mask[y*W+x]===1;}
+function surf(x,from){x=clamp(x|0,0,W-1);for(let y=Math.max(0,from|0);y<H;y++)if(mask[y*W+x])return y;return H;}
+function genTerrain(){
+  terr=document.createElement('canvas');terr.width=W;terr.height=H;tctx=terr.getContext('2d',{willReadFrequently:true});
+  const p1=rnd(0,6.28),p2=rnd(0,6.28),p3=rnd(0,6.28),f1=rnd(90,140),mid=W/2+rnd(-90,90),peak=rnd(130,220),wid=rnd(90,150),lb=rnd(-50,60),rb=rnd(-50,60);
+  const hs=[];
+  for(let x=0;x<=W;x++){
+    let h=H*0.7-20*Math.sin(x/f1+p1)-9*Math.sin(x/41+p2)-4*Math.sin(x/19+p3)
+      -peak*Math.exp(-(((x-mid)/wid)**2))-lb*Math.exp(-(((x-110)/70)**2))-rb*Math.exp(-(((x-850)/70)**2));
+    hs.push(clamp(h,90,H-50));
+  }
+  const g=tctx.createLinearGradient(0,60,0,H);g.addColorStop(0,'#a8734a');g.addColorStop(1,'#4d3426');
+  tctx.fillStyle=g;tctx.beginPath();tctx.moveTo(0,H);hs.forEach((h,x)=>tctx.lineTo(x,h));tctx.lineTo(W,H);tctx.closePath();tctx.fill();
+  tctx.globalCompositeOperation='source-atop';
+  for(let i=0;i<1800;i++){tctx.fillStyle=Math.random()<.5?'rgba(0,0,0,.09)':'rgba(255,255,255,.06)';tctx.fillRect(rnd(0,W),rnd(60,H),rnd(2,6),rnd(2,4));}
+  tctx.globalCompositeOperation='source-over';
+  tctx.strokeStyle='#6fcf4f';tctx.lineWidth=7;tctx.lineJoin='round';tctx.beginPath();hs.forEach((h,x)=>x?tctx.lineTo(x,h+2):tctx.moveTo(x,h+2));tctx.stroke();
+  const d=tctx.getImageData(0,0,W,H).data;mask=new Uint8Array(W*H);
+  for(let i=0;i<W*H;i++)mask[i]=d[i*4+3]>110?1:0;
+}
+function carve(x0,y0,R,scorch=true){
+  for(let y=Math.max(0,Math.floor(y0-R));y<=Math.min(H-1,Math.ceil(y0+R));y++){
+    const dy=y-y0,hf=Math.sqrt(Math.max(0,R*R-dy*dy));
+    for(let x=Math.max(0,Math.floor(x0-hf));x<=Math.min(W-1,Math.ceil(x0+hf));x++)mask[y*W+x]=0;
+  }
+  tctx.globalCompositeOperation='destination-out';tctx.beginPath();tctx.arc(x0,y0,R,0,6.2832);tctx.fill();
+  if(scorch){
+    tctx.globalCompositeOperation='source-atop';
+    const g=tctx.createRadialGradient(x0,y0,R*.85,x0,y0,R*1.35);g.addColorStop(0,'rgba(20,10,0,.55)');g.addColorStop(1,'rgba(20,10,0,0)');
+    tctx.fillStyle=g;tctx.beginPath();tctx.arc(x0,y0,R*1.35,0,6.2832);tctx.fill();
+  }
+  tctx.globalCompositeOperation='source-over';
+}
+function genBg(){
+  bgc=document.createElement('canvas');bgc.width=W;bgc.height=H;const c=bgc.getContext('2d');
+  const hue=rnd(0,360);
+  const g=c.createLinearGradient(0,0,0,H);g.addColorStop(0,`hsl(${hue},55%,22%)`);g.addColorStop(.6,`hsl(${(hue+30)%360},60%,55%)`);g.addColorStop(1,`hsl(${(hue+40)%360},70%,72%)`);
+  c.fillStyle=g;c.fillRect(0,0,W,H);
+  c.fillStyle='rgba(255,245,200,.9)';c.beginPath();c.arc(rnd(150,810),rnd(70,150),34,0,6.2832);c.fill();
+  [[.55,.18],[.68,.28]].forEach(([y,a],i)=>{c.fillStyle=`hsla(${hue},35%,${28-i*8}%,${.55+i*.2})`;c.beginPath();c.moveTo(0,H);
+    const o=rnd(0,9);for(let x=0;x<=W;x+=12)c.lineTo(x,H*y+Math.sin(x/(80+i*30)+o)*40*(1-i*.3)+Math.sin(x/33+o*2)*12);c.lineTo(W,H);c.fill();});
+}
+
+/* ---------- 탱크 ---------- */
+function makeTank(side,x,hue){
+  const ammo={};ORDER.forEach(t=>ammo[t]=SHELLS[t].ammo);
+  const t={side,x,y:0,hue,col:`hsl(${hue},70%,55%)`,dark:`hsl(${hue},60%,32%)`,angle:side?125:55,power:65,alive:true,falling:false,vy:0,y0:0,shell:'basic',ammo};
+  for(let y=0;y<H;y++)if(solid(x,y)){t.y=y-1;break;}
+  return t;
+}
+function checkSupport(){for(const t of tanks)if(t.alive&&!t.falling&&!solid(t.x,t.y+1)){t.falling=true;t.vy=0;t.y0=t.y;}}
+function stepFall(t,dt){
+  t.vy+=GRAV*1.5*dt;const dy=t.vy*dt,n=Math.max(1,Math.ceil(dy/2));
+  for(let i=0;i<n;i++){
+    t.y+=dy/n;
+    if(solid(t.x,t.y+1)){
+      while(solid(t.x,t.y))t.y--;t.falling=false;
+      if(t.y-t.y0>FALL_DEATH)kill(t,'추락사!');else for(let j=0;j<8;j++)addP(t.x+rnd(-14,14),t.y,rnd(-40,40),rnd(-60,-10),.5,3,[170,130,90],300);
+      return;
+    }
+    if(t.y>H+30){t.y=H-4;kill(t,'추락사!');return;}
+  }
+}
+function kill(t,msg){
+  if(!t.alive)return;t.alive=false;t.falling=false;
+  texts.push({x:t.x,y:t.y-30,t:0,s:msg});
+  explode(t.x,t.y-10,22,'tank',{noKill:true});
+  for(let i=0;i<26;i++)addP(t.x,t.y-12,rnd(-220,220),rnd(-320,-40),rnd(.7,1.4),rnd(2,5),i%2?[...hsl2rgb(t.hue)]:[60,60,70],600);
+}
+function hsl2rgb(h){const a=.7*Math.min(.55,1-.55),f=n=>{const q=(n+h/30)%12;return .55-a*Math.max(-1,Math.min(q-3,9-q,1));};return [f(0)*255|0,f(8)*255|0,f(4)*255|0];}
+
+/* ---------- 파티클/폭발 ---------- */
+function addP(x,y,vx,vy,life,size,col,g,add){parts.push({x,y,vx,vy,life,max:life,size,col,g:g||0,add:!!add});}
+function explode(x,y,R,kind,opt={}){
+  const vis=R||32;
+  exps.push({x,y,R:vis,t:0,dur:kind==='heavy'?1.1:kind==='laser'?.45:.75,kind});
+  shake=Math.max(shake,kind==='heavy'?14:kind==='laser'?3:kind==='tank'?8:5);
+  const laser=kind==='laser';
+  for(let i=0;i<vis*.6;i++){const a=rnd(0,6.28),s=rnd(60,60+vis*4);
+    addP(x,y,Math.cos(a)*s,Math.sin(a)*s,rnd(.4,1.0),rnd(1.5,3.5),laser?[120,230,255]:i%2?[255,210,80]:[255,120,40],laser?0:300,true);}
+  if(R>0){for(let i=0;i<R*.5;i++){const a=rnd(-3.0,-.15),s=rnd(80,60+R*4);addP(x,y,Math.cos(a)*s,Math.sin(a)*s,rnd(.8,1.4),rnd(2,4.5),[120,85,55],650);}
+    for(let i=0;i<7;i++)addP(x+rnd(-R/3,R/3),y+rnd(-R/3,R/3),rnd(-20,20),rnd(-50,-15),rnd(1,1.6),R*rnd(.18,.34),[70,60,60],-10);}
+  if(R>0)carve(x,y,R);
+  if(!opt.noKill){
+    const killR=R*0.6+8;
+    for(const t of tanks)if(t.alive){const d=Math.hypot(t.x-x,t.y-10-y);
+      if(t===opt.hit)kill(t,'직격!');else if(R>0&&d<killR)kill(t,'폭사!');}
+  }
+  checkSupport();
+}
+
+/* ---------- 포탄 ---------- */
+const def=t=>SHELLS[t]||BOMB;
+function mkShell(type,x,y,vx,vy,owner,age=0){const d=def(type);return{type,x,y,vx,vy,owner,age,r:d.r,R:d.R,trail:[],sx:x,sy:y,lx:x,ly:y};}
+function muzzle(t){const a=t.angle*Math.PI/180;return{x:t.x+Math.cos(a)*24,y:t.y-18-Math.sin(a)*24,dx:Math.cos(a),dy:-Math.sin(a)};}
+function fire(t){
+  const type=t.shell,m=muzzle(t);
+  if(t.ammo[type]!==Infinity)t.ammo[type]--;
+  const sp=type==='laser'?2000:t.power*7;
+  shells.push(mkShell(type,m.x,m.y,m.dx*sp,m.dy*sp,t));
+  for(let i=0;i<10;i++)addP(m.x,m.y,m.dx*rnd(60,200)+rnd(-40,40),m.dy*rnd(60,200)+rnd(-40,40),rnd(.2,.4),rnd(2,4),type==='laser'?[120,230,255]:[255,200,90],0,true);
+  shake=Math.max(shake,type==='heavy'?5:2);
+  if(t.ammo[type]===0)t.shell='basic';
+  phase='fly';settle=0;setStatus(t.side?'CPU 발사!':'');buildShells();updateReadout();
+}
+function split(s){
+  exps.push({x:s.x,y:s.y,R:16,t:0,dur:.3,kind:'pop'});
+  for(let i=0;i<5;i++)shells.push(mkShell('bomblet',s.x,s.y,s.vx+(i-2)*60+rnd(-10,10),s.vy+rnd(-60,-10),s.owner,.3));
+}
+function endBeam(s){beams.push({x0:s.sx,y0:s.sy,x1:s.x,y1:s.y,t:0,dur:.45});}
+function stepShell(s,dt){
+  s.age+=dt;const laser=s.type==='laser';
+  const spd=Math.hypot(s.vx,s.vy),n=Math.max(1,Math.ceil(spd*dt/3)),h=dt/n;
+  for(let i=0;i<n;i++){
+    if(!laser)s.vy+=GRAV*h;
+    s.x+=s.vx*h;s.y+=s.vy*h;
+    if(s.type==='cluster'&&s.age>.3&&s.vy>0){split(s);return true;}
+    for(const t of tanks){
+      if(!t.alive||(t===s.owner&&s.age<.2))continue;
+      if(Math.hypot(t.x-s.x,t.y-10-s.y)<14+s.r){
+        if(laser){explode(s.x,s.y,0,'laser',{hit:t});endBeam(s);}else explode(s.x,s.y,s.R,s.type==='heavy'?'heavy':'basic',{hit:t});
+        return true;
+      }
+    }
+    if(laser){
+      if(solid(s.x,s.y)&&Math.hypot(s.x-s.lx,s.y-s.ly)>5){carve(s.x,s.y,4,false);s.lx=s.x;s.ly=s.y;checkSupport();
+        for(let j=0;j<2;j++)addP(s.x,s.y,rnd(-80,80),rnd(-80,80),.4,2,[255,230,160],200,true);}
+    }else if(solid(s.x,s.y)){explode(s.x,s.y,s.R,s.type==='heavy'?'heavy':'basic');return true;}
+    if(s.x<-80||s.x>W+80||s.y>H+60||(laser&&s.y<-80)){if(laser)endBeam(s);return true;}
+  }
+  if(laser){s.trail.push({x:s.x,y:s.y});if(s.trail.length>5)s.trail.shift();}
+  else{
+    const big=s.type==='heavy'?1.2:1;
+    addP(s.x,s.y,rnd(-15,15),rnd(-15,15),.35,s.r*.9*big,[255,170,60],-20,true);
+    addP(s.x,s.y,rnd(-12,12),rnd(-12,-2),.7,s.r*.8*big,[130,125,125],-10);
+  }
+  return false;
+}
+
+/* ---------- 조준 & CPU ---------- */
+function simShot(px,py,ang,pw,tx,ty,R){
+  const a=ang*Math.PI/180,sp=pw*7;let x=px+Math.cos(a)*24,y=py-18-Math.sin(a)*24,vx=Math.cos(a)*sp,vy=-Math.sin(a)*sp,best=1e9;const h=1/80;
+  for(let i=0;i<500;i++){
+    vy+=GRAV*h;x+=vx*h;y+=vy*h;
+    const d=Math.hypot(x-tx,y-ty);best=Math.min(best,d-14);
+    if(solid(x,y)){return Math.min(best,d-(R*.6+8));}
+    if(x<-50||x>W+50||y>H)break;
+  }
+  return best;
+}
+function planShot(cpu,target,type){
+  const nz={easy:[10,.14],normal:[5,.07],hard:[1.5,.02]}[cfg.diff];
+  const tx=target.x,ty=target.y-10;
+  if(type==='laser'){
+    let a=Math.atan2(cpu.y-18-ty,tx-cpu.x)*180/Math.PI;if(a<0)a=tx>=cpu.x?0:180;
+    return{ang:clamp(a+rnd(-nz[0],nz[0])*.4,0,180),pw:80};
+  }
+  const R=type==='heavy'?88:type==='cluster'?60:42,left=tx<cpu.x;let best={s:1e9,ang:90,pw:60};
+  for(let a=left?95:10;a<=(left?170:85);a+=2)for(let p=20;p<=100;p+=2){
+    const s=simShot(cpu.x,cpu.y,a,p,tx,ty,R);if(s<best.s)best={s,ang:a,pw:p};
+  }
+  return{ang:clamp(best.ang+rnd(-nz[0],nz[0]),0,180),pw:clamp(best.pw*(1+rnd(-nz[1],nz[1])),15,100)};
+}
+function cpuPick(cpu){
+  const w={basic:35,heavy:25,cluster:25,laser:15};
+  const av=cfg.cChoose?ORDER.filter(t=>cpu.ammo[t]>0):['basic'];
+  let tot=av.reduce((s,t)=>s+w[t],0),r=Math.random()*tot;for(const t of av){r-=w[t];if(r<=0)return t;}return 'basic';
+}
+
+/* ---------- 턴 진행 ---------- */
+function startTurn(){
+  const me=tanks[0],cpu=tanks[1];
+  if(turn===0){phase='aim';setStatus('내 차례 — 드래그로 조준하고 발사!');}
+  else{
+    phase='cpu';const type=cpuPick(cpu);cpu.shell=type;const pl=planShot(cpu,me,type);
+    cpu.plan={t:0,a0:cpu.angle,p0:cpu.power,ang:pl.ang,pw:pl.pw};
+    setStatus(`CPU가 ${SHELLS[type].name}으로 조준 중…`);
+  }
+  updateReadout();buildShells();
+}
+function endTurn(){
+  const a0=tanks[0].alive,a1=tanks[1].alive;
+  if(!a0||!a1){
+    phase='over';const id=gameId;
+    const win=a0&&!a1,draw=!a0&&!a1;
+    setStatus(win?'승리!':draw?'무승부':'패배…');
+    setTimeout(()=>{if(id!==gameId)return;$('resT').textContent=win?'🎉 승리!':draw?'🤝 무승부':'💀 패배';
+      $('resP').textContent=win?'CPU 탱크를 파괴했습니다.':draw?'두 탱크가 함께 파괴됐습니다.':'내 탱크가 파괴됐습니다.';$('result').classList.add('on');},1300);
+    updateReadout();return;
+  }
+  turn=1-turn;startTurn();
+}
+
+/* ---------- 업데이트 ---------- */
+function update(dt){
+  time+=dt;
+  clouds.forEach(c=>{c.x+=c.v*dt;if(c.x>W+120)c.x=-120;});
+  if(phase==='menu'&&!tanks.length)return;
+  const cur=shells;shells=[];for(const s of cur)if(!stepShell(s,dt))shells.push(s);
+  for(const t of tanks)if(t.alive&&t.falling)stepFall(t,dt);
+  for(const p of parts){p.life-=dt;p.vy+=p.g*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;}parts=parts.filter(p=>p.life>0);
+  for(const e of exps)e.t+=dt;exps=exps.filter(e=>e.t<e.dur);
+  for(const b of beams)b.t+=dt;beams=beams.filter(b=>b.t<b.dur);
+  for(const t of texts)t.t+=dt;texts=texts.filter(t=>t.t<1.6);
+  shake=Math.max(0,shake-dt*30);
+  if(phase==='cpu'){
+    const c=tanks[1],p=c.plan;p.t+=dt;const u=clamp(p.t/1.2,0,1),e=u*u*(3-2*u);
+    c.angle=p.a0+(p.ang-p.a0)*e;c.power=p.p0+(p.pw-p.p0)*e;
+    if(p.t>1.6)fire(c);
+  }
+  if(phase==='fly'){
+    if(!shells.length&&!tanks.some(t=>t.falling)){settle+=dt;if(settle>.8)endTurn();}else settle=0;
+  }
+}
+
+/* ---------- 그리기 ---------- */
+function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect?ctx.roundRect(x,y,w,h,r):ctx.rect(x,y,w,h);ctx.fill();}
+function slope(t){return clamp(Math.atan2(surf(t.x+11,t.y-26)-surf(t.x-11,t.y-26),22),-.7,.7);}
+function drawTank(t){
+  if(!t.alive)return;
+  ctx.save();ctx.translate(t.x,t.y);ctx.rotate(t.falling?0:slope(t));
+  ctx.fillStyle='#262632';rr(-18,-9,36,9,4.5);
+  ctx.fillStyle='#4a4a5a';for(let i=0;i<5;i++){ctx.beginPath();ctx.arc(-13+i*6.5,-4.5,3,0,6.3);ctx.fill();}
+  ctx.fillStyle=t.col;rr(-14,-20,28,13,5);ctx.fillStyle=t.dark;ctx.fillRect(-14,-10,28,3);
+  ctx.restore();
+  const a=t.angle*Math.PI/180,px=t.x,py=t.y-18;
+  ctx.strokeStyle=t.dark;ctx.lineWidth=6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(px+Math.cos(a)*22,py-Math.sin(a)*22);ctx.stroke();
+  ctx.fillStyle=t.col;ctx.beginPath();ctx.arc(px,py,8,0,6.3);ctx.fill();
+}
+function drawShell(s){
+  if(s.type==='laser'){
+    const tl=s.trail.length?s.trail[0]:{x:s.sx,y:s.sy};
+    ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';
+    const g=ctx.createLinearGradient(tl.x,tl.y,s.x,s.y);g.addColorStop(0,'rgba(80,200,255,0)');g.addColorStop(1,'rgba(160,240,255,1)');
+    ctx.strokeStyle=g;ctx.lineWidth=9;ctx.beginPath();ctx.moveTo(tl.x,tl.y);ctx.lineTo(s.x,s.y);ctx.stroke();
+    ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();ctx.restore();return;
+  }
+  ctx.save();ctx.globalCompositeOperation='lighter';
+  const g=ctx.createRadialGradient(s.x,s.y,0,s.x,s.y,s.r*3.4);g.addColorStop(0,'rgba(255,190,80,.8)');g.addColorStop(1,'rgba(255,120,20,0)');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(s.x,s.y,s.r*3.4,0,6.3);ctx.fill();ctx.restore();
+  ctx.fillStyle=s.type==='heavy'?'#1c1c24':s.type==='cluster'?'#3a4a6a':'#33333f';ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,6.3);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.55)';ctx.beginPath();ctx.arc(s.x-s.r*.3,s.y-s.r*.3,s.r*.32,0,6.3);ctx.fill();
+  if(s.type==='cluster'){ctx.fillStyle='#ffd166';for(let i=0;i<3;i++){const a=time*9+i*2.09;ctx.beginPath();ctx.arc(s.x+Math.cos(a)*(s.r+3),s.y+Math.sin(a)*(s.r+3),2,0,6.3);ctx.fill();}}
+  if(s.type==='heavy'){ctx.strokeStyle='#ff6b4a';ctx.lineWidth=2;ctx.beginPath();ctx.arc(s.x,s.y,s.r-2,0,6.3);ctx.stroke();}
+}
+function drawExp(e){
+  const p=e.t/e.dur,eo=1-(1-p)*(1-p),a=1-p*p,laser=e.kind==='laser';
+  ctx.save();ctx.globalCompositeOperation='lighter';
+  const r=e.R*(.35+.75*eo),g=ctx.createRadialGradient(e.x,e.y,0,e.x,e.y,r);
+  if(laser){g.addColorStop(0,`rgba(255,255,255,${a})`);g.addColorStop(.4,`rgba(110,220,255,${a*.8})`);g.addColorStop(1,'rgba(40,120,255,0)');}
+  else{g.addColorStop(0,`rgba(255,255,230,${a})`);g.addColorStop(.35,`rgba(255,200,60,${a})`);g.addColorStop(.7,`rgba(255,90,20,${a*.8})`);g.addColorStop(1,'rgba(80,20,0,0)');}
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(e.x,e.y,r,0,6.3);ctx.fill();
+  if(e.kind==='heavy'||e.kind==='tank'){ctx.strokeStyle=`rgba(255,255,255,${(1-p)*.6})`;ctx.lineWidth=3;ctx.beginPath();ctx.arc(e.x,e.y,e.R*1.35*eo,0,6.3);ctx.stroke();}
+  ctx.restore();
+}
+function drawPreview(){
+  const t=tanks[0];if(!t||!t.alive||phase!=='aim')return;
+  const m=muzzle(t);ctx.fillStyle='rgba(255,255,255,.75)';
+  if(t.shell==='laser'){for(let i=1;i<=14;i++){ctx.globalAlpha=1-i/16;ctx.beginPath();ctx.arc(m.x+m.dx*i*16,m.y+m.dy*i*16,2.5,0,6.3);ctx.fill();}ctx.globalAlpha=1;return;}
+  let x=m.x,y=m.y,vx=m.dx*t.power*7,vy=m.dy*t.power*7;const h=1/60;
+  for(let i=0;i<36;i++){vy+=GRAV*h;x+=vx*h;y+=vy*h;if(solid(x,y))break;if(i%2){ctx.globalAlpha=1-i/40;ctx.beginPath();ctx.arc(x,y,2.5,0,6.3);ctx.fill();}}
+  ctx.globalAlpha=1;
+}
+function draw(){
+  ctx.setTransform(k,0,0,k,0,0);
+  ctx.clearRect(0,0,W,H);
+  if(bgc)ctx.drawImage(bgc,0,0);
+  ctx.fillStyle='rgba(255,255,255,.35)';
+  clouds.forEach(c=>{ctx.beginPath();ctx.ellipse(c.x,c.y,c.w,c.w*.28,0,0,6.3);ctx.ellipse(c.x+c.w*.5,c.y+4,c.w*.7,c.w*.22,0,0,6.3);ctx.fill();});
+  const sx=shake?rnd(-shake,shake):0,sy=shake?rnd(-shake,shake):0;
+  ctx.setTransform(k,0,0,k,sx*k,sy*k);
+  if(terr)ctx.drawImage(terr,0,0);
+  for(const b of beams){const a=1-b.t/b.dur;ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';
+    ctx.strokeStyle=`rgba(120,220,255,${a*.8})`;ctx.lineWidth=7*a+1;ctx.beginPath();ctx.moveTo(b.x0,b.y0);ctx.lineTo(b.x1,b.y1);ctx.stroke();
+    ctx.strokeStyle=`rgba(255,255,255,${a})`;ctx.lineWidth=2*a;ctx.stroke();ctx.restore();}
+  tanks.forEach(drawTank);
+  drawPreview();
+  for(const p of parts){
+    const a=clamp(p.life/p.max,0,1);ctx.globalCompositeOperation=p.add?'lighter':'source-over';
+    ctx.fillStyle=`rgba(${p.col[0]},${p.col[1]},${p.col[2]},${a*(p.add?.9:.5)})`;ctx.beginPath();ctx.arc(p.x,p.y,p.size*(p.add?a:1.3-a*.3),0,6.3);ctx.fill();
+  }
+  ctx.globalCompositeOperation='source-over';
+  shells.forEach(drawShell);
+  exps.forEach(drawExp);
+  ctx.textAlign='center';
+  const me=tanks[0];
+  if(me&&me.alive&&phase==='aim'){ctx.font='bold 13px system-ui,sans-serif';ctx.fillStyle='#fff';ctx.fillText(`${Math.round(me.angle)}° · ${Math.round(me.power)}`,me.x,me.y-40);}
+  for(const t of texts){ctx.font='bold 26px system-ui,sans-serif';ctx.lineWidth=5;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.fillStyle='#ffd166';
+    ctx.globalAlpha=clamp(1.6-t.t,0,1);const y=t.y-t.t*30;ctx.strokeText(t.s,t.x,y);ctx.fillText(t.s,t.x,y);ctx.globalAlpha=1;}
+}
+
+/* ---------- UI ---------- */
+function setStatus(s){$('status').textContent=s;}
+function updateReadout(){
+  const t=tanks[0];if(!t)return;
+  $('readout').textContent=`각도 ${Math.round(t.angle)}° · 파워 ${Math.round(t.power)}`;
+  $('fire').disabled=phase!=='aim';
+}
+function buildShells(){
+  const me=tanks[0];if(!me)return;const box=$('shells');box.innerHTML='';
+  ORDER.forEach(type=>{
+    if(type!=='basic'&&!cfg.pChoose)return;
+    const b=document.createElement('button');b.className='sh'+(me.shell===type?' sel':'');
+    const n=me.ammo[type];b.innerHTML=`${SHELLS[type].name}<small>${SHELLS[type].desc} · ${n===Infinity?'∞':n+'발'}</small>`;
+    b.disabled=n===0||phase!=='aim';b.onclick=()=>{if(phase!=='aim')return;me.shell=type;buildShells();};
+    box.appendChild(b);
+  });
+}
+function setAim(clientX,clientY){
+  const t=tanks[0];if(!t||phase!=='aim')return;
+  const r=cv.getBoundingClientRect(),x=(clientX-r.left)/r.width*W,y=(clientY-r.top)/r.height*H;
+  const dx=x-t.x,dy=t.y-18-y;let a=Math.atan2(dy,dx)*180/Math.PI;if(a<0)a=dx>=0?0:180;
+  t.angle=a;t.power=clamp(Math.hypot(dx,dy)/2.8,8,100);updateReadout();
+}
+cv.addEventListener('pointerdown',e=>{e.preventDefault();drag=true;cv.setPointerCapture(e.pointerId);setAim(e.clientX,e.clientY);});
+cv.addEventListener('pointermove',e=>{if(drag)setAim(e.clientX,e.clientY);});
+cv.addEventListener('pointerup',()=>drag=false);cv.addEventListener('pointercancel',()=>drag=false);
+$('fire').onclick=()=>{if(phase==='aim')fire(tanks[0]);};
+addEventListener('keydown',e=>{
+  if(phase!=='aim')return;const t=tanks[0],st=e.shiftKey?5:1;let used=true;
+  if(e.code==='ArrowLeft')t.angle=clamp(t.angle+st,0,180);
+  else if(e.code==='ArrowRight')t.angle=clamp(t.angle-st,0,180);
+  else if(e.code==='ArrowUp')t.power=clamp(t.power+st,5,100);
+  else if(e.code==='ArrowDown')t.power=clamp(t.power-st,5,100);
+  else if(e.code==='Space'||e.code==='Enter')fire(t);
+  else if(/^Digit[1-4]$/.test(e.code)){const ty=ORDER[+e.code.slice(5)-1];if((ty==='basic'||cfg.pChoose)&&t.ammo[ty]>0){t.shell=ty;buildShells();}}
+  else used=false;
+  if(used){e.preventDefault();updateReadout();}
+});
+document.querySelectorAll('.seg').forEach(seg=>seg.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+  seg.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');
+  const v=b.dataset.v;cfg[seg.dataset.k]=seg.dataset.k==='diff'?v:+v;
+}));
+$('menuBtn').onclick=()=>$('menu').classList.add('on');
+$('toMenu').onclick=()=>{$('result').classList.remove('on');$('menu').classList.add('on');};
+$('again').onclick=startGame;$('start').onclick=startGame;
+
+function startGame(){
+  gameId++;$('menu').classList.remove('on');$('result').classList.remove('on');
+  genTerrain();genBg();shells=[];parts=[];exps=[];beams=[];texts=[];shake=0;
+  clouds=Array.from({length:5},()=>({x:rnd(0,W),y:rnd(30,200),w:rnd(30,60),v:rnd(4,14)}));
+  const h1=rnd(0,360),h2=(h1+rnd(100,220))%360;
+  tanks=[makeTank(0,rnd(90,150),h1),makeTank(1,rnd(810,870),h2)];
+  $('who').innerHTML=`<span><i class="dot" style="background:${tanks[0].col}"></i>나</span><span><i class="dot" style="background:${tanks[1].col}"></i>CPU</span>`;
+  turn=0;startTurn();
+}
+fit();
+let last=performance.now();
+function loop(n){const dt=Math.min((n-last)/1000,.033);last=n;update(dt);draw();requestAnimationFrame(loop);}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
