@@ -36,8 +36,8 @@
   .body::after { content: ""; position: absolute; left: 7px; top: 8px; bottom: 12px; width: 6px; border-radius: 4px;
     background: linear-gradient(rgba(255,255,255,.45), rgba(255,255,255,.05)); pointer-events: none; }
   .layer { flex: 0 0 auto; height: 25%; width: 100%; box-shadow: inset 0 -3px 6px rgba(0,0,0,.18), inset 0 3px 4px rgba(255,255,255,.18);
-    border-top: 1px solid rgba(0,0,0,.12); }
-  .stream { position: absolute; width: 6px; border-radius: 3px; z-index: 60; pointer-events: none; display: none; }
+    transition: height .5s linear; }
+  .stream { position: fixed; width: 6px; border-radius: 3px; z-index: 60; pointer-events: none; display: none; }
   .win { position: fixed; inset: 0; background: rgba(20,5,12,.78); display: none; align-items: center;
     justify-content: center; flex-direction: column; gap: 18px; z-index: 100; text-align: center; }
   .win.show { display: flex; }
@@ -74,7 +74,7 @@ try { level = parseInt(localStorage.getItem("sortLevel")) || 1; } catch (e) {}
 const $ = id => document.getElementById(id);
 const board = $("board");
 
-function colorsFor(l) { return Math.min(3 + Math.floor((l + 1) / 2), PALETTE.length); }
+function colorsFor(l) { return Math.min(5 + Math.floor(l / 2), PALETTE.length); }
 
 function generate(l) {
   const n = colorsFor(l);
@@ -176,44 +176,68 @@ function pour(a, b) {
   const ea = bottleEl(a), eb = bottleEl(b);
   const ra = ea.getBoundingClientRect(), rb = eb.getBoundingClientRect();
   const dir = rb.left >= ra.left ? 1 : -1;
-  const ang = 72, rad = ang * Math.PI / 180, h = ra.height;
+  const ang = 74, rad = ang * Math.PI / 180, h = ra.height;
   ea.classList.remove("sel"); ea.classList.add("moving");
+  ea.style.transition = "transform .6s cubic-bezier(.45,.05,.25,1)";
   const dx = (rb.left + rb.width / 2) - (ra.left + ra.width / 2) - dir * (h / 2) * Math.sin(rad) + dir * 8;
-  const dy = (rb.top - 6) - ra.top + (h / 2) * Math.cos(rad) - 8 + 0;
+  const dy = (rb.top - 6) - ra.top + (h / 2) * Math.cos(rad) - 8;
+  // lift first, then tilt: smoother arc
   ea.style.transform = "translate(" + dx + "px," + dy + "px) rotate(" + dir * ang + "deg)";
 
+  const drain = 260 * n + 200;
+  const bodyH = rb.height - 18;
+  const surf0 = rb.top + 18 + bodyH * (1 - t.length / CAP);
+  const surf1 = rb.top + 18 + bodyH * (1 - (t.length + n) / CAP);
+
   setTimeout(() => {
+    history.push(bottles.map(x => x.slice()));
     // stream
     const st = document.createElement("div");
     st.className = "stream";
     st.style.background = PALETTE[color];
-    const surface = rb.top + 18 + (168 - 18) * (1 - (t.length) / CAP);
-    const mouthX = rb.left + rb.width / 2 - 3;
-    const bRect = board.getBoundingClientRect();
-    st.style.position = "fixed";
-    st.style.left = mouthX + "px";
+    st.style.left = (rb.left + rb.width / 2 - 3) + "px";
     st.style.top = (rb.top - 4) + "px";
-    st.style.height = Math.max(10, surface - rb.top + 4) + "px";
+    st.style.height = (surf0 - rb.top + 4) + "px";
+    st.style.opacity = "0";
+    st.style.transition = "opacity .2s, height " + drain + "ms linear";
     st.style.display = "block";
     document.body.appendChild(st);
+    void st.offsetHeight;
+    st.style.opacity = "1";
+    st.style.height = (surf1 - rb.top + 4) + "px";
 
-    // state change
-    history.push(bottles.map(x => x.slice()));
+    // drain source layers, grow target layers
+    const sl = ea.querySelectorAll(".layer");
+    for (let k = 0; k < n; k++) sl[sl.length - 1 - k].style.transition = "height " + (drain / n) + "ms linear " + (k * drain / n) + "ms";
+    const tb = eb.querySelector(".body");
+    const grown = [];
+    for (let k = 0; k < n; k++) {
+      const d = document.createElement("div");
+      d.className = "layer"; d.style.background = PALETTE[color]; d.style.height = "0";
+      d.style.transition = "height " + (drain / n) + "ms linear " + (k * drain / n) + "ms";
+      tb.appendChild(d); grown.push(d);
+    }
+    void tb.offsetHeight;
+    for (let k = 0; k < n; k++) {
+      sl[sl.length - 1 - k].style.height = "0";
+      grown[k].style.height = "25%";
+    }
     for (let k = 0; k < n; k++) t.push(s.pop());
-    fill(eb, t);
-    fill(ea, s);
 
     setTimeout(() => {
-      st.remove();
+      st.style.transition = "opacity .15s";
+      st.style.opacity = "0";
       ea.style.transform = "";
       setTimeout(() => {
+        st.remove();
         ea.classList.remove("moving");
+        ea.style.transition = "";
         busy = false;
         render();
         checkWin();
-      }, 380);
-    }, 320);
-  }, 420);
+      }, 620);
+    }, drain + 80);
+  }, 600);
 }
 
 function checkWin() {
